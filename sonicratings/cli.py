@@ -409,6 +409,9 @@ def process_track(track_id, artist_name, album, track_name, discogs_album_artist
         # search_lastfm: call Last.fm's track.getInfo and return the track info.
         # Last.fm provides `playcount` and `listeners` in the track info; we blend
         # those into a 0-100 popularity-like value - no separate rating lookup needed.
+        if "track.getInfo" in LASTFM_DENIED_METHODS:
+            return None
+
         for attempt in range(max_retries):
             try:
                 response = requests.get(
@@ -424,6 +427,11 @@ def process_track(track_id, artist_name, album, track_name, discogs_album_artist
                     timeout=10,
                 )
                 data = response.json()
+
+                if str(data.get("error")) == "33":
+                    LASTFM_DENIED_METHODS.add("track.getInfo")
+                    logging.warning("Last.fm requires Pro for track.getInfo; skipping this method for the current sync")
+                    return None
 
                 if data.get("error") == 29:
                     retry_after = (attempt + 1) * 2
@@ -462,6 +470,9 @@ def process_track(track_id, artist_name, album, track_name, discogs_album_artist
         if track_artist in LASTFM_ARTIST_TOP_TRACKS:
             return LASTFM_ARTIST_TOP_TRACKS[track_artist]
 
+        if "artist.getTopTracks" in LASTFM_DENIED_METHODS:
+            return {}
+
         for attempt in range(max_retries):
             try:
                 response = requests.get(
@@ -477,6 +488,11 @@ def process_track(track_id, artist_name, album, track_name, discogs_album_artist
                     timeout=10,
                 )
                 data = response.json()
+
+                if str(data.get("error")) == "33":
+                    LASTFM_DENIED_METHODS.add("artist.getTopTracks")
+                    logging.warning("Last.fm requires Pro for artist.getTopTracks; skipping this method for the current sync")
+                    return {}
 
                 if data.get("error") == 29:
                     retry_after = (attempt + 1) * 2
@@ -551,6 +567,10 @@ def process_track(track_id, artist_name, album, track_name, discogs_album_artist
             "Accept": "application/json",
         }
 
+        global MUSICBRAINZ_RETRY_AT
+        if time.monotonic() < MUSICBRAINZ_RETRY_AT:
+            return None
+
         for attempt in range(max_retries):
             try:
                 global MUSICBRAINZ_LAST_REQUEST_AT
@@ -575,6 +595,10 @@ def process_track(track_id, artist_name, album, track_name, discogs_album_artist
                     continue
 
                 if response.status_code >= 500:
+                    if response.status_code == 503 and attempt + 1 == max_retries:
+                        MUSICBRAINZ_RETRY_AT = time.monotonic() + 300
+                        logging.warning("MusicBrainz unavailable; pausing recording requests for five minutes")
+                        return None
                     wait_time = (attempt + 1) * 2
                     logging.warning(
                         f"MusicBrainz server error {response.status_code}. Attempt {attempt + 1}/{max_retries}. Waiting {wait_time}s..."
@@ -617,6 +641,10 @@ def process_track(track_id, artist_name, album, track_name, discogs_album_artist
             "Accept": "application/json",
         }
 
+        global MUSICBRAINZ_RETRY_AT
+        if time.monotonic() < MUSICBRAINZ_RETRY_AT:
+            return None
+
         for attempt in range(max_retries):
             try:
                 global MUSICBRAINZ_LAST_REQUEST_AT
@@ -641,6 +669,10 @@ def process_track(track_id, artist_name, album, track_name, discogs_album_artist
                     continue
 
                 if response.status_code >= 500:
+                    if response.status_code == 503 and attempt + 1 == max_retries:
+                        MUSICBRAINZ_RETRY_AT = time.monotonic() + 300
+                        logging.warning("MusicBrainz unavailable; pausing recording requests for five minutes")
+                        return None
                     wait_time = (attempt + 1) * 2
                     logging.warning(
                         f"MusicBrainz server error {response.status_code}. Attempt {attempt + 1}/{max_retries}. Waiting {wait_time}s..."
@@ -1092,6 +1124,7 @@ def run(options, tracks=None):
     """Run one sync with validated options; reset counters, clients, and locks each time."""
     global BASE_LOCK_DURATION, DISCOGS_RELEASE_OVERRIDES, FOUND_AND_UPDATED, HEX_ENCODED_PASS, LASTFM_API_KEY, LASTFM_API_URL
     global MATCHED_TRACKS, NO_USABLE_RATING, USABLE_RATINGS
+    global LASTFM_DENIED_METHODS, MUSICBRAINZ_RETRY_AT
     global LASTFM_ARTIST_TOP_TRACKS, LIGHT_BLUE, LIGHT_CYAN, LIGHT_GREEN, LIGHT_RED, LIGHT_YELLOW
     global LOCK, LOCK_FILE, LOCK_JITTER, MUSICBRAINZ_API_URL, MUSICBRAINZ_LAST_REQUEST_AT, NAVIDROME_RETRIES
     global NAVIDROME_TIMEOUT, NAV_BASE_URL, NAV_PASS, NAV_USER, NOT_FOUND, PREVIEW
@@ -1123,6 +1156,8 @@ def run(options, tracks=None):
     discogs_client = None
     tidal_client = None
     LASTFM_API_URL = "https://ws.audioscrobbler.com/2.0/"
+    LASTFM_DENIED_METHODS = set()
+    MUSICBRAINZ_RETRY_AT = 0
     LASTFM_ARTIST_TOP_TRACKS = {}
     MUSICBRAINZ_API_URL = "https://musicbrainz.org/ws/2/"
     MUSICBRAINZ_LAST_REQUEST_AT = 0

@@ -10,6 +10,7 @@ from sonicratings.lastfm_matching import lookup_variants, matches_track, normali
 
 def load_functions(context):
     # Load isolated definitions with the fake runtime context used by these regressions.
+    context.update(LASTFM_DENIED_METHODS=set(), MUSICBRAINZ_RETRY_AT=0)
     tree = ast.parse(Path("sonicratings/cli.py").read_text(encoding="utf-8"))
     names = {"get_rating_from_popularity", "get_lastfm_popularity", "get_lastfm_rating", "process_track", "process_album"}
     context.update(lookup_variants=lookup_variants, matches_track=matches_track, normalize_title=normalize_title)

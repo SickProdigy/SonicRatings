@@ -1,6 +1,7 @@
 import ast
 from datetime import timedelta
 import logging
+import re
 from pathlib import Path
 import random
 import sys
@@ -83,6 +84,35 @@ class BugRegressionTests(unittest.TestCase):
         context["BASE_LOCK_DURATION"] = 0
         self.assertTrue(context["should_update"]("song"))
         self.assertTrue(context["should_update"]("new"))
+
+    def test_provider_backoff_across_tracks_and_recovery(self):
+        response = Mock(status_code=503)
+        response.json.return_value = {"error": 33}
+        client = Mock(get=Mock(return_value=response), exceptions=requests.exceptions)
+        clock = Mock()
+        clock.time.return_value = 1000
+        clock.monotonic.return_value = 100
+        context = dict(logging=logging, re=re, requests=client, time=clock,
+                       __version__="test", PROVIDER="musicbrainz", MUSICBRAINZ_API_URL="https://example.invalid/",
+                       MUSICBRAINZ_LAST_REQUEST_AT=0, LASTFM_API_URL="https://example.invalid/",
+                       LASTFM_API_KEY="fake", LASTFM_ARTIST_TOP_TRACKS={}, UNRATED_ONLY=False,
+                       get_existing_rating=lambda _: 0, should_update=lambda _: True,
+                       UNMATCHED_TRACKS=[], NOT_FOUND=0, TOTAL_TRACKS=0, LIGHT_RED="", RESET="")
+        load_functions(context)
+        def track(title):
+            context["process_track"]("local", "Artist", "Album", title)
+        track("One")
+        track("Two")
+        self.assertEqual(client.get.call_count, 3)
+        clock.monotonic.return_value += 300
+        track("Three")
+        self.assertEqual(client.get.call_count, 6)
+        context["PROVIDER"] = "lastfm"
+        client.get.reset_mock()
+        track("Four")
+        track("Five")
+        self.assertEqual([call.kwargs["params"]["method"] for call in client.get.call_args_list],
+                         ["track.getInfo", "artist.getTopTracks"])
 
     def test_unmatched_lastfm_tracks_preserve_ratings_and_remain_retryable(self):
         for existing in (0, 4):
